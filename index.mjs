@@ -5,11 +5,11 @@ import { checkin } from "./lib/checkin.mjs"
 import { chatResponse } from "./lib/chat.mjs"
 
 const ID = "kuku", NAME = "百度库库 AI"
-const configModel = (name) => ({ name, tool_call: false, attachment: false, modalities: { input: ["text"], output: ["text"] } })
+const configModel = (name) => ({ name, tool_call: true, attachment: false, modalities: { input: ["text"], output: ["text"] } })
 const fallback = () => ({ auto: configModel("库库自动选择（目录未刷新）") })
 const runtimeModel = (p, m) => ({ id: m.id, name: m.name, providerID: p.id ?? ID,
   api: { id: m.id, url: `${ORIGIN}/v1`, npm: "@ai-sdk/openai-compatible" },
-  capabilities: { temperature: false, reasoning: false, attachment: false, toolcall: false,
+  capabilities: { temperature: false, reasoning: false, attachment: false, toolcall: true,
     input: { text: true, audio: false, image: false, video: false, pdf: false }, output: { text: true, audio: false, image: false, video: false, pdf: false } },
   cost: { input: 0, output: 0, cache: { read: 0, write: 0 } }, limit: { context: 0, output: 0 },
   options: {}, headers: {}, status: "active", release_date: "", variants: {} })
