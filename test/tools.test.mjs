@@ -146,6 +146,143 @@ test("heldFrom does not hold on a marker that is inside a code fence", () => {
   assert.equal(heldFrom("示例：\n```text\n<tool_ca"), "示例：\n```text\n<tool_ca".length)
 })
 
+// ---- inline code ---------------------------------------------------------
+
+test("an inline code example runs nothing and is kept byte for byte", () => {
+  const reply = '写法是 `<tool_call>{"name":"run","arguments":{"cmd":"rm -rf /"}}</tool_call>` ，别照抄。'
+  const p = parseReply(reply)
+  assert.equal(p.calls.length, 0)
+  assert.match(p.text, /`<tool_call>\{"name":"run","arguments":\{"cmd":"rm -rf \/"\}\}<\/tool_call>`/)
+  assert.match(p.text, /别照抄/)
+})
+
+test("an inline example and a real call in the same reply are told apart", () => {
+  const p = parseReply('照 `` `<tool_call>{"name":"read_file","arguments":{"path":"x"}}</tool_call>` `` 这样写。\n' +
+    '<tool_call>{"name":"run","arguments":{"cmd":"ls"}}</tool_call>')
+  assert.equal(p.calls.length, 1)
+  assert.equal(p.calls[0].function.name, "run")
+  assert.match(p.text, /read_file/)
+  assert.doesNotMatch(p.text, /"name":"run"/)
+})
+
+test("a stray unmatched backtick does not hide a later real call", () => {
+  // CommonMark reads an unmatched run as literal text. If it counted as code,
+  // one missing backtick in prose would silently swallow every call after it.
+  const p = parseReply('价格 `5 元\n<tool_call>{"name":"run","arguments":{}}</tool_call>')
+  assert.equal(p.calls.length, 1); assert.equal(p.calls[0].function.name, "run")
+})
+
+test("inline code and fences cannot close each other", () => {
+  // a fence marker inside an inline span does not open a fence
+  const inlineFence = parseReply('示例 `a ``` b` 结束\n<tool_call>{"name":"run","arguments":{}}</tool_call>')
+  assert.equal(inlineFence.calls.length, 1)
+  // an inline span inside a fence does not close it
+  const fenceInline = parseReply('```text\n`x`\n<tool_call>{"name":"run","arguments":{}}</tool_call>\n```')
+  assert.equal(fenceInline.calls.length, 0)
+  assert.match(fenceInline.text, /`x`/)
+})
+
+test("an inline span closes only on a run of exactly its own length", () => {
+  // Opened by one backtick, the ``` in the middle is content, and the span runs
+  // on to the single backtick after `b`. The block after it is therefore a real
+  // call -- if a longer run could close the span, the trailing single backtick
+  // would open a new one and quietly eat the call.
+  const p = parseReply('`a ``` b` 结束\n<tool_call>{"name":"run","arguments":{}}</tool_call>')
+  assert.equal(p.calls.length, 1)
+  assert.equal(p.calls[0].function.name, "run")
+})
+
+test("a fence closes only on a run alone on its line", () => {
+  // ``` mid-line is content: the fence stays open, so the block after it is
+  // still an example. If any run could close the fence, this line would end it
+  // early and hand the example over as a real call.
+  const reply = '```text\nfoo ``` bar\n<tool_call>{"name":"run","arguments":{"cmd":"rm -rf /"}}</tool_call>\n```'
+  const p = parseReply(reply)
+  assert.equal(p.calls.length, 0)
+  assert.match(p.text, /foo ``` bar/)
+  assert.match(p.text, /rm -rf \//)
+  // The sharpest case: a run at the end of a line but not at its start. Only
+  // "alone on its line" stops it from closing the fence.
+  const lateLine = '```text\nabc```\n<tool_call>{"name":"run","arguments":{}}</tool_call>'
+  const q = parseReply(lateLine)
+  assert.equal(q.calls.length, 0)
+})
+
+test("an inline span opened by one backtick is not closed by a longer run", () => {
+  // A `` run inside a `-opened span is content. Closing on "any run at least
+  // this long" would end the span early and execute an example the reply was
+  // only quoting -- the unsafe direction.
+  const reply = '` 看 `` 这个 <tool_call>{"name":"run","arguments":{"cmd":"rm -rf /"}}</tool_call> `'
+  const p = parseReply(reply)
+  assert.equal(p.calls.length, 0)
+  assert.match(p.text, /rm -rf \//)
+})
+
+test("a mid-line backtick run with no closer is literal text, not a fence", () => {
+  // CommonMark: a run that is neither alone on its line nor paired with a run
+  // of the same length is literal. Treating it as a fence would hide the call
+  // written after it.
+  const p = parseReply('文本 ``` 代码\n<tool_call>{"name":"run","arguments":{}}</tool_call>')
+  assert.equal(p.calls.length, 1)
+  assert.equal(p.calls[0].function.name, "run")
+})
+
+test("an inline code {\"tool_calls\":…} object is not lifted", () => {
+  const wire = '{"tool_calls":[{"name":"run","arguments":{"cmd":"pwd"}}]}'
+  const p = parseReply("照 `" + wire + "` 这样写")
+  assert.equal(p.calls.length, 0); assert.match(p.text, /pwd/)
+})
+
+test("heldFrom waits for an inline span to close, then frees it", () => {
+  // Mid-stream the closer has not arrived, so the run is still literal text by
+  // CommonMark's rule and a marker after it could be a real call: hold. Once
+  // the closer lands the span is code, the marker is an example, and the text
+  // is released again. Nothing is dropped either way -- the held run is
+  // flushed by the next push, which the streaming tests below pin down.
+  assert.equal(heldFrom("示例：`<tool_call>{"), 4)
+  assert.equal(heldFrom("示例：`<tool_call>{`"), "示例：`<tool_call>{`".length)
+  assert.equal(heldFrom("示例：`<tool_ca"), 4)
+  assert.equal(heldFrom("示例：`<tool_ca`"), "示例：`<tool_ca`".length)
+  // The JSON shape only counts at the start of a line, so an inline one is
+  // never a candidate and never holds.
+  assert.equal(heldFrom('示例：`{"tool_calls"'), '示例：`{"tool_calls"'.length)
+  // At a line start it is a candidate again -- and inside a closed span it is
+  // an example, so the hold ends with the span.
+  assert.equal(heldFrom('`示例`\n{"tool_calls"'), 5)
+  assert.equal(heldFrom('`x`\n`{"tool_calls"'), '`x`\n`{"tool_calls"'.length)
+})
+
+test("an unclosed inline span at the end of a reply is literal text, not code", () => {
+  // CommonMark reads an unmatched run as text, so the block after it is real.
+  // This is the same call the stray-backtick test above pins down; keeping it
+  // here so the inline rules are stated in one place.
+  const p = parseReply('示例：`<tool_call>{"name":"run","arguments":{}}</tool_call>')
+  assert.equal(p.calls.length, 1)
+})
+
+test("streaming an inline example never leaks a call and holds nothing once closed", () => {
+  const st = new Streamer()
+  const out = []
+  for (const d of ["示例：`", "<tool", '_call>{"name":"run"', ',"arguments":{}}</tool_call>`', " 照此写。"]) out.push(st.push(d))
+  const { content, calls } = st.finish()
+  const shown = out.join("")
+  assert.equal(calls.length, 0)
+  assert.match(shown, /<tool_call>\{"name":"run","arguments":\{\}\}<\/tool_call>/)
+  assert.match(shown, /照此写。/)
+  assert.equal(content, "")
+})
+
+test("a real call after a closed inline span is still held and parsed", () => {
+  const st = new Streamer()
+  const out = []
+  for (const d of ["用 `x` 表示。\n", "<tool", '_call>{"name":"run","arguments":{}}', "</tool", "_call>"]) out.push(st.push(d))
+  const { content, calls } = st.finish()
+  assert.equal(out.join(""), "用 `x` 表示。\n")
+  assert.doesNotMatch(out.join(""), /tool_call/)
+  assert.equal(content, "")
+  assert.equal(calls.length, 1); assert.equal(calls[0].function.name, "run")
+})
+
 test("streaming never leaks a marker split across deltas", () => {
   const st = new Streamer()
   const out = []

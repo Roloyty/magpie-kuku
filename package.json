@@ -1,6 +1,6 @@
 {
   "name": "magpie-kuku-auth",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Unofficial Baidu Kuku AI provider for Magpie: isolated website sign-in, multiple accounts, daily check-in, credits, streaming chat and text-protocol tool calling",
   "type": "module",
   "main": "./opencode.mjs",
