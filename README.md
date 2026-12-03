@@ -75,10 +75,12 @@ Magpie 负责账号显示、改名、启停、删除、分组、切换和路由�
    <tool_call>{"name": "read_file", "arguments": {"path": "a.json"}}</tool_call>
    ````
    也接受一条独占一行、围栏外的 `{"tool_calls":[{"name":…,"arguments":…}]}` 对象（兼容按 OpenAI 报文格式作答的模型）。
-2. 回复中的块被解析成标准 `tool_calls`，`finish_reason` 为 `tool_calls`。流式响应在遇到第一个 `<tool_call>` 起停止外发文本，结束时一次性下发 `tool_calls` 增量，原始协议标签不会泄漏给客户端。
+2. 回复中**围栏外**的块被解析成标准 `tool_calls`，`finish_reason` 为 `tool_calls`。流式响应在遇到第一个围栏外的 `<tool_call>` 起停止外发文本，结束时一次性下发 `tool_calls` 增量，原始协议标签不会泄漏给客户端。
 3. 下一轮把 `assistant.tool_calls` 还原成同样的块，`role: "tool"` 的消息还原成 `[工具结果 · 工具名]`，因此多轮工具循环可用。`tool_choice: "none"` 时不下发工具说明；`"required"` 与指定工具名会写成强制要求。
 
-限制：这是提示词层面的约定，不是上游能力。模型可以忽略协议而直接作答，也可能把块写在代码围栏里（围栏内的块仍会被读取，无法读取的块按原文保留为文本）；`<tool_call>` 若出现在普通正文中会被当作调用解析。需要严格保证的调用方应选用原生支持工具调用的供应商。协议与流式暂存规则参考 Magpie 的豆包工作插件（MIT），见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+**代码围栏内的块不执行。** 模型如果只是把协议当示例贴出来（像本页上面那段那样包在 ```` ``` ```` 里），插件按原文当普通文本返回，既不解析成调用、也不在流式时扣留。围栏外的块才执行，无法读取的块按原文保留为文本。
+
+限制：这是提示词层面的约定，不是上游能力。模型可以忽略协议而直接作答；`<tool_call>` 若出现在围栏外的普通正文中会被当作调用解析——所以展示协议时务必写在代码围栏里。需要严格保证的调用方应选用原生支持工具调用的供应商。协议与流式暂存规则参考 Magpie 的豆包工作插件（MIT），见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 数据与网络边界
 
@@ -106,6 +108,6 @@ npm pack --dry-run
 node scripts/host-smoke.mjs PATH_TO_MAGPIE_INTERNAL_PLUGIN_HOST_JS PATH_TO_BUN
 ```
 
-测试覆盖 Cookie 域名与账号隔离、登录态错误脱敏、业务 STOKEN 交换、按账号模型与余额、签到结果核验及风控、SSE 中文分片与断流、消费者取消、工具协议注入与解析（含跨 chunk 标签、多个调用、坏 JSON、`tool_choice`、工具结果回传），以及官方宿主的多账号保存/去重。共 62 项。真实账号实测须单独记录，不能用模拟测试代替。
+测试覆盖 Cookie 域名与账号隔离、登录态错误脱敏、业务 STOKEN 交换、按账号模型与余额、签到结果核验及风控、SSE 中文分片与断流、消费者取消、工具协议注入与解析（含跨 chunk 标签、多个调用、坏 JSON、`tool_choice`、工具结果回传、围栏内示例不执行），以及官方宿主的多账号保存/去重。共 67 项。真实账号实测须单独记录，不能用模拟测试代替。
 
 协议来源与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

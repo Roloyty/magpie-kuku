@@ -2,9 +2,11 @@
 
 ## 0.2.0 工具调用（文本协议）（2026 年 12 月 4 日）
 
-上游网页接口只接受文本提示词，遇到 OpenAI `tools` 时插件直接返回 400 `unknown parameter: tools`。0.2.0 改为文本协议：`tools` 与 `tool_choice` 写进提示词，回复中的 `<tool_call>{"name":…,"arguments":…}</tool_call>` 块解析为标准 `tool_calls`；`assistant.tool_calls` 与 `role: "tool"` 消息回写为下一轮的文本转录。
+上游网页接口只接受文本提示词，遇到 OpenAI `tools` 时插件直接返回 400 `unknown parameter: tools`。0.2.0 改为文本协议：`tools` 与 `tool_choice` 写进提示词，回复中围栏外的 `<tool_call>{"name":…,"arguments":…}</tool_call>` 块解析为标准 `tool_calls`；`assistant.tool_calls` 与 `role: "tool"` 消息回写为下一轮的文本转录。
 
-自动化验证（`node --test test/*.test.mjs`）共 62 项全部通过（工具协议单测 15 项 + 端到端 4 项 + 2.x 能力适配 1 项），其中工具相关 20 项覆盖：工具定义与 JSON Schema 注入、`tool_choice` 的 none/required/指定工具、多轮工具转录（含客户端不再重发 tools 时仍保留结果）、标签跨 chunk 暂存不泄漏、多块与围栏内块、字符串 arguments 归一、malformed JSON 保留为文本、未闭合块读取到结尾、OpenAI 报文形态对象识别（围栏内不识别）、非流式 `tool_calls` + `finish_reason: "tool_calls"`、流式 `tool_calls` 增量与结束标记、截断响应的失败路径；另有 4 项端到端用例经 `KukuAuthPlugin` 的 auth loader 打到本地上游桩，验证「工具说明不下发上游 JSON 字段」「工具结果转录回上游」「流式调用块不泄漏标签」「模型目录 `capabilities.toolcall` 为 true」。`node scripts/check.mjs` 通过。
+自动化验证（`node --test test/*.test.mjs`）共 67 项全部通过（工具协议单测 19 项 + 端到端 4 项 + 2.x 能力适配 1 项），其中工具相关 24 项覆盖：工具定义与 JSON Schema 注入、`tool_choice` 的 none/required/指定工具、多轮工具转录（含客户端不再重发 tools 时仍保留结果）、标签跨 chunk 暂存不泄漏、多块与字符串 arguments 归一、malformed JSON 保留为文本、未闭合块读取到结尾、OpenAI 报文形态对象识别、**代码围栏内的块不执行且原文保留**（含围栏关闭后又出现的块恢复为真实调用、流式围栏示例不外发 `tool_calls`）、非流式 `tool_calls` + `finish_reason: "tool_calls"`、流式 `tool_calls` 增量与结束标记、截断响应的失败路径；另有 4 项端到端用例经 `KukuAuthPlugin` 的 auth loader 打到本地上游桩，验证「工具说明不下发上游 JSON 字段」「工具结果转录回上游」「流式调用块不泄漏标签」「模型目录 `capabilities.toolcall` 为 true」。`node scripts/check.mjs` 通过。
+
+围栏判定用「`<tool_call>` 起点之前的 ``` 计数为奇数即在围栏内」实现，`heldFrom`（流式扣留边界）与 `parseReply`（终态解析）共用同一判定，因此围栏内的示例既不会被误执行，也不会在流式时被扣留吞掉。
 
 **未验证**：真实库库账号对协议的遵守率。库库是网页 Agent，可能忽略指令直接作答，也可能自行联网执行；插件在这种情况下只返回文本。真实上游若返回非 `TEXT_BLOCK_DELTA` 的工具事件，目前不解析。上述限制写入 README，未把模拟测试当作真实能力证明。
 

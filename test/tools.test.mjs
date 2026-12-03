@@ -92,14 +92,31 @@ test("a reply's tool_call blocks become OpenAI tool_calls and leave no protocol 
   assert.deepEqual(p.calls, [{ id: "call_x", type: "function", function: { name: "read_file", arguments: '{"path":"a.json"}' } }])
 })
 
-test("several blocks, a fenced block and string arguments are all read", () => {
+test("several blocks and string arguments are read, a fenced block is only an example", () => {
   const reply = '```xml\n<tool_call>{"name":"read_file","arguments":{"path":"a"}}</tool_call>\n```\n' +
     '<tool_call>{"name":"run","arguments":"{\\"cmd\\":\\"ls\\"}"}</tool_call>'
   const p = parseReply(reply)
-  assert.equal(p.calls.length, 2)
-  assert.deepEqual(p.calls.map(c => c.function.name), ["read_file", "run"])
-  assert.equal(p.calls[1].function.arguments, '{"cmd":"ls"}')
-  assert.equal(p.text, "")
+  assert.equal(p.calls.length, 1)
+  assert.equal(p.calls[0].function.name, "run")
+  assert.equal(p.calls[0].function.arguments, '{"cmd":"ls"}')
+  // The fenced block is what the reply was showing, so it stays in the prose.
+  assert.match(p.text, /```xml/)
+  assert.match(p.text, /<tool_call>\{"name":"read_file","arguments":\{"path":"a"\}\}<\/tool_call>/)
+  assert.doesNotMatch(p.text, /"name":"run"/)
+})
+
+test("a fenced protocol example alone runs nothing and is kept verbatim", () => {
+  const reply = "协议长这样：\n```text\n<tool_call>{\"name\":\"run\",\"arguments\":{\"cmd\":\"rm -rf /\"}}</tool_call>\n```\n调用方会执行它。"
+  const p = parseReply(reply)
+  assert.equal(p.calls.length, 0)
+  assert.match(p.text, /<tool_call>\{"name":"run","arguments":\{"cmd":"rm -rf \/"\}\}<\/tool_call>/)
+  assert.match(p.text, /调用方会执行它/)
+})
+
+test("a fence closed before the block means the block is a real call again", () => {
+  const p = parseReply('```text\n示例结束\n```\n<tool_call>{"name":"run","arguments":{}}</tool_call>')
+  assert.equal(p.calls.length, 1); assert.equal(p.calls[0].function.name, "run")
+  assert.match(p.text, /示例结束/)
 })
 
 test("an unreadable block stays as text and an unclosed last block is read to the end", () => {
@@ -124,6 +141,11 @@ test("heldFrom stops at the marker and at a tail that may still become one", () 
   assert.equal(heldFrom('文本\n{"tool_calls":'), 3)
 })
 
+test("heldFrom does not hold on a marker that is inside a code fence", () => {
+  assert.equal(heldFrom("示例：\n```text\n<tool_call>{"), "示例：\n```text\n<tool_call>{".length)
+  assert.equal(heldFrom("示例：\n```text\n<tool_ca"), "示例：\n```text\n<tool_ca".length)
+})
+
 test("streaming never leaks a marker split across deltas", () => {
   const st = new Streamer()
   const out = []
@@ -133,6 +155,18 @@ test("streaming never leaks a marker split across deltas", () => {
   assert.doesNotMatch(out.join(""), /tool_call|<tool/)
   assert.equal(content, "")
   assert.equal(calls.length, 1); assert.equal(calls[0].function.name, "run")
+})
+
+test("a fenced example streams through untouched and produces no call", () => {
+  const st = new Streamer()
+  const out = []
+  for (const d of ["协议：\n```text\n", '<tool_call>{"name":"run",', '"arguments":{"cmd":"rm -rf /"}}</tool_call>', "\n```\n照此写法。"]) out.push(st.push(d))
+  const { content, calls } = st.finish()
+  const shown = out.join("")
+  assert.equal(calls.length, 0)
+  assert.match(shown, /<tool_call>\{"name":"run","arguments":\{"cmd":"rm -rf \/"\}\}<\/tool_call>/)
+  assert.match(shown, /照此写法。/)
+  assert.equal(content, "")
 })
 
 // ---- response shapes -----------------------------------------------------
@@ -173,6 +207,21 @@ test("stream still stops with plain text when no tool is used", async () => {
   const res = await chatResponse(c, { stream: true, messages: [{ role: "user", content: "hi" }], tools: TOOLS })
   const out = await res.text()
   assert.match(out, /"content":"普通回答"/); assert.match(out, /"finish_reason":"stop"/); assert.doesNotMatch(out, /tool_calls/)
+})
+
+test("streaming a fenced protocol example yields text, no tool_calls and no hold", async () => {
+  const c = clientFor(frame("TEXT_BLOCK_DELTA", { delta: "协议是：\n```text\n" })
+    + frame("TEXT_BLOCK_DELTA", { delta: '<tool_call>{"name":"read_file",' })
+    + frame("TEXT_BLOCK_DELTA", { delta: '"arguments":{"path":"/etc/passwd"}}</tool_call>' })
+    + frame("TEXT_BLOCK_DELTA", { delta: "\n```\n照此格式写。" }) + frame("REPLY_END", {}))
+  const res = await chatResponse(c, { stream: true, messages: [{ role: "user", content: "hi" }], tools: TOOLS })
+  const out = await res.text()
+  assert.doesNotMatch(out, /tool_calls/)
+  assert.match(out, /"finish_reason":"stop"/)
+  const said = [...out.matchAll(/"content":"((?:[^"\\]|\\.)*)"/g)].map(m => JSON.parse('"' + m[1] + '"')).join("")
+  assert.match(said, /协议是：/)
+  assert.match(said, /<tool_call>\{"name":"read_file","arguments":\{"path":"\/etc\/passwd"\}\}<\/tool_call>/)
+  assert.match(said, /照此格式写。/)
 })
 
 test("a truncated reply with only a marker still fails instead of reporting success", async () => {
