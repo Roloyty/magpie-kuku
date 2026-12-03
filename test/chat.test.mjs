@@ -28,8 +28,10 @@ test("multiline data and terminal frame without blank newline", async () => {
   const result = []; for await (const e of events(stream(s))) result.push(e)
   assert.equal(result[0].type, "REPLY_END")
 })
-test("unsupported tools and image parts fail explicitly", () => {
-  assert.throws(() => buildPrompt({ tools: [{}], messages: [{ role: "user", content: "hi" }] }), /工具/)
+test("tools are injected as text protocol, non-text parts still fail explicitly", () => {
+  const prompt = buildPrompt({ tools: [{ type: "function", function: { name: "run", parameters: { type: "object" } } }],
+    messages: [{ role: "user", content: "hi" }] })
+  assert.match(prompt, /<tool_call>[\s\S]*## run/)
   assert.throws(() => buildPrompt({ messages: [{ role: "user", content: [{ type: "image_url" }] }] }), /文本/)
   assert.match(buildPrompt({ messages: [{ role: "system", content: "instruction" }, { role: "user", content: "hi" }] }), /系统指令/)
 })

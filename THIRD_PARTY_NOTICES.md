@@ -36,6 +36,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Tool-calling text protocol
+
+`lib/tools.mjs` and the tool-aware parts of `lib/chat.mjs` adapt the text
+tool-calling protocol from the Doubao Work plugin shipped with Magpie
+(`@magpie-community/opencode-doubao-work-auth`, `prompt.mjs`): the
+`<tool_call>{"name","arguments"}</tool_call>` format, the streaming hold rule
+and the tolerant block parser, rewritten for Kuku. Copyright (c) Magpie
+community contributors; that upstream is MIT-licensed and the MIT permission
+notice above applies to the adapted portions.
+
 ## Compatibility references
 
 Magpie's provider plugin contracts and existing Raccoon, Loomy and CatPaw plugins

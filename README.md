@@ -1,8 +1,8 @@
 # 百度库库 AI · Magpie 插件
 
-Unofficial **Baidu Kuku AI / GenFlow** provider for [Magpie](https://github.com/yetone/magpie): website sign-in, multiple accounts, daily check-in, account credit balance, account-scoped model discovery and streaming text chat. No Agent2API server is required.
+Unofficial **Baidu Kuku AI / GenFlow** provider for [Magpie](https://github.com/yetone/magpie): website sign-in, multiple accounts, daily check-in, account credit balance, account-scoped model discovery, streaming text chat and tool calling through a text protocol. No Agent2API server is required.
 
-**状态：0.1.3 预览版。** 已修复官网签到风控被隐藏为普通失败的问题，网页登录后为每个账号保留专用浏览器环境。更新版经 Magpie 对另一个真实账号完成今日签到（+10），已独立回查确认并开启每日调度。原账号的官网 `8001` 风险限制仍未解除，跨日自动签到尚未验证，详见 [实测记录](VALIDATION.md)。
+**状态：0.2.0 预览版。** 0.2.0 增加工具调用（文本协议）：客户端下发的 `tools` 写成提示词中的工具说明，模型以 `<tool_call>{"name":…,"arguments":…}</tool_call>` 文本块请求调用，插件解析为 OpenAI `tool_calls` 并支持流式增量与多轮工具结果。上游没有原生 function calling，也无法保证模型一定遵守该协议；解析失败时按普通文本返回，不伪造调用。详见 [实测记录](VALIDATION.md)。
 
 ## 安装
 
@@ -61,9 +61,26 @@ Magpie 负责账号显示、改名、启停、删除、分组、切换和路由�
 | 每日签到、已签判断、结果确认 | 0.1.3 当前账号签到 +10 并回查成功；原账号仍被官网风控拒绝；跨日调度未验证 |
 | 按账号模型列表与积分 | 真实账号读取 13 个模型及积分成功 |
 | OpenAI 格式文本对话、SSE 流式/非流式 | 真实非流式对话及模拟流式测试通过 |
-| 原生工具调用、图片/文件输入、Office 成品生成 | 未实现，会明确拒绝不支持的请求 |
+| 工具调用（`tools` / `tool_choice` / `tool_calls` / `role: tool`） | 文本协议实现，模拟测试通过；真实上游是否遵守协议未验证 |
+| 图片/文件输入、Office 成品生成 | 未实现，会明确拒绝不支持的请求 |
 
 多轮消息会合并为提示词，每次请求创建新的库库会话。此插件接入库库的文本对话链路，不是把库库全部办公 Agent 能力移植到其他客户端。
+
+## 工具调用（文本协议）
+
+库库网页接口没有 OpenAI 的 function calling 参数，因此本插件用文本协议承载：
+
+1. 客户端请求带 `tools` 且 `tool_choice !== "none"` 时，工具名、说明与参数 JSON Schema 写进提示词，并要求模型只输出如下块：
+   ````text
+   <tool_call>{"name": "read_file", "arguments": {"path": "a.json"}}</tool_call>
+   ````
+   也接受一条独占一行、围栏外的 `{"tool_calls":[{"name":…,"arguments":…}]}` 对象（兼容按 OpenAI 报文格式作答的模型）。
+2. 回复中**围栏外**的块被解析成标准 `tool_calls`，`finish_reason` 为 `tool_calls`。流式响应在遇到第一个围栏外的 `<tool_call>` 起停止外发文本，结束时一次性下发 `tool_calls` 增量，原始协议标签不会泄漏给客户端。
+3. 下一轮把 `assistant.tool_calls` 还原成同样的块，`role: "tool"` 的消息还原成 `[工具结果 · 工具名]`，因此多轮工具循环可用。`tool_choice: "none"` 时不下发工具说明；`"required"` 与指定工具名会写成强制要求。
+
+**代码围栏与行内代码里的块都不执行。** 模型如果只是把协议当示例贴出来（包在 ```` ``` ```` 围栏里，或写成行内代码 `<tool_call>{…}</tool_call>`），插件按原文当普通文本返回，既不解析成调用、也不在流式时扣留。围栏外、行内代码外的块才执行；无法读取的块按原文保留为文本。判定按 CommonMark：围栏由行首三个以上反引号开启、由独占一行的同等长度反引号关闭；行内代码由任意反引号串开启、由**恰好等长**的反引号串关闭；未闭合的反引号串按字面文本处理（所以正文里漏一个反引号不会把后面真正的调用吞掉）。
+
+限制：这是提示词层面的约定，不是上游能力。模型可以忽略协议而直接作答；`<tool_call>` 若出现在围栏外、行内代码外的普通正文中会被当作调用解析——所以展示协议时务必包进代码围栏或行内代码。需要严格保证的调用方应选用原生支持工具调用的供应商。协议与流式暂存规则参考 Magpie 的豆包工作插件（MIT），见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 数据与网络边界
 
@@ -91,6 +108,6 @@ npm pack --dry-run
 node scripts/host-smoke.mjs PATH_TO_MAGPIE_INTERNAL_PLUGIN_HOST_JS PATH_TO_BUN
 ```
 
-测试覆盖 Cookie 域名与账号隔离、登录态错误脱敏、业务 STOKEN 交换、按账号模型与余额、签到结果核验及风控、SSE 中文分片与断流、消费者取消，以及官方宿主的多账号保存/去重。真实账号实测须单独记录，不能用模拟测试代替。
+测试覆盖 Cookie 域名与账号隔离、登录态错误脱敏、业务 STOKEN 交换、按账号模型与余额、签到结果核验及风控、SSE 中文分片与断流、消费者取消、工具协议注入与解析（含跨 chunk 标签、多个调用、坏 JSON、`tool_choice`、工具结果回传、围栏与行内代码内示例不执行、反引号奇偶与等长闭合规则），以及官方宿主的多账号保存/去重。共 80 项。真实账号实测须单独记录，不能用模拟测试代替。
 
 协议来源与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
